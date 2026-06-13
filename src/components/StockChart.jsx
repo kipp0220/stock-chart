@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import * as echarts from 'echarts';
 import { calcMA, calcMACD, calcKDJ, calcRSI, calcEXPMA } from './indicators';
 import { getPinyinInitials } from './pinyin';
@@ -127,15 +127,11 @@ const StockChart = () => {
   const [allData, setAllData] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isInitialized, setIsInitialized] = useState(false);
-  const [highLowInfo, setHighLowInfo] = useState({ high: null, low: null, highDate: '', lowDate: '' });
-  const [dateRange, setDateRange] = useState({ start: '', end: '' });
   const [positions, setPositions] = useState([]);
   const [totalBuyCost, setTotalBuyCost] = useState(0);
   const [totalProfit, setTotalProfit] = useState(0);
   const [sellCount, setSellCount] = useState(0);
   const [tradeReturn, setTradeReturn] = useState(null);
-  const [currentPrice, setCurrentPrice] = useState(null);
-  const [currentDate, setCurrentDate] = useState('');
   const [buyPoints, setBuyPoints] = useState([]);
   const [sellPoints, setSellPoints] = useState([]);
   const [showDates, setShowDates] = useState(false);
@@ -150,6 +146,39 @@ const StockChart = () => {
   const [stockList, setStockList] = useState([]);
   const [suggestions, setSuggestions] = useState([]);
   const [showSuggestions, setShowSuggestions] = useState(false);
+
+  // 当前价格/日期直接从 allData 派生，避免在 effect 中 setState
+  const currentPrice = allData.length > 0 ? parseFloat(allData[allData.length - 1].close) : null;
+  const currentDate = allData.length > 0 ? allData[allData.length - 1].day : '';
+
+  // 前高前低从 allData 派生
+  const highLowInfo = useMemo(() => {
+    if (allData.length === 0) {
+      return { high: null, low: null, highDate: '', lowDate: '' };
+    }
+    let highestIdx = 0;
+    let lowestIdx = 0;
+    let highestPrice = parseFloat(allData[0].high);
+    let lowestPrice = parseFloat(allData[0].low);
+    for (let i = 1; i < allData.length; i++) {
+      const high = parseFloat(allData[i].high);
+      const low = parseFloat(allData[i].low);
+      if (high > highestPrice) {
+        highestPrice = high;
+        highestIdx = i;
+      }
+      if (low < lowestPrice) {
+        lowestPrice = low;
+        lowestIdx = i;
+      }
+    }
+    return {
+      high: highestPrice.toFixed(2),
+      low: lowestPrice.toFixed(2),
+      highDate: allData[highestIdx].day,
+      lowDate: allData[lowestIdx].day,
+    };
+  }, [allData]);
 
   const chartRef = useRef(null);
   const chartInstance = useRef(null);
@@ -210,7 +239,7 @@ const StockChart = () => {
   }, []);
 
   // dataZoom 导航（通过 dispatchAction 移动 dataZoom 窗口）
-  const shiftDataZoom = (direction) => {
+  const shiftDataZoom = useCallback((direction) => {
     const chart = chartInstance.current;
     if (!chart || allData.length === 0) return;
 
@@ -235,7 +264,7 @@ const StockChart = () => {
       start: newStart,
       end: newEnd,
     });
-  };
+  }, [allData.length]);
 
   const navigateLeft = () => {
     if (isPlaying) return;
@@ -271,7 +300,7 @@ const StockChart = () => {
         playIntervalRef.current = null;
       }
     };
-  }, [isPlaying, playDirection, playSpeed, allData.length]);
+  }, [isPlaying, playDirection, playSpeed, allData.length, shiftDataZoom]);
 
   const togglePlayRight = () => {
     if (isPlaying && playDirection === 'right') {
@@ -302,10 +331,7 @@ const StockChart = () => {
 
   // 加载股票列表（始终从聚宽获取，用于随机选择和搜索）
   useEffect(() => {
-    if (assetType !== 'stock') {
-      setStockList([]);
-      return;
-    }
+    if (assetType !== 'stock') return;
     const loadStockList = async () => {
       const assets = await fetchAssets('stock');
       if (assets && assets.length > 0) {
@@ -377,7 +403,6 @@ const StockChart = () => {
     const name = stockName || stockCode;
     const startDate = data[0]?.day || '';
     const endDate = data[data.length - 1]?.day || '';
-    setDateRange({ start: startDate, end: endDate });
 
     const dates = data.map(item => item.day);
     const klineData = data.map(item => [
@@ -391,32 +416,9 @@ const StockChart = () => {
     const highPrices = data.map(item => parseFloat(item.high));
     const lowPrices = data.map(item => parseFloat(item.low));
 
-    const lastItem = data[data.length - 1];
-    const lastClosePrice = parseFloat(lastItem.close);
-    const lastDate = dates[dates.length - 1];
-    setCurrentPrice(lastClosePrice);
-    setCurrentDate(lastDate);
-
     const changePercent = closePrices.length >= 2
       ? ((closePrices[closePrices.length - 1] - closePrices[0]) / closePrices[0] * 100).toFixed(2)
       : 0;
-
-    // 找出前高和前低
-    let highestIdx = 0;
-    let lowestIdx = 0;
-    let highestPrice = highPrices[0];
-    let lowestPrice = lowPrices[0];
-
-    for (let i = 1; i < data.length; i++) {
-      if (highPrices[i] > highestPrice) {
-        highestPrice = highPrices[i];
-        highestIdx = i;
-      }
-      if (lowPrices[i] < lowestPrice) {
-        lowestPrice = lowPrices[i];
-        lowestIdx = i;
-      }
-    }
 
     // 找出阶段性高点和低点
     const findLocalExtremes = (windowSize = 3) => {
@@ -437,13 +439,6 @@ const StockChart = () => {
     };
 
     const extremes = findLocalExtremes(3);
-
-    setHighLowInfo({
-      high: highestPrice.toFixed(2),
-      low: lowestPrice.toFixed(2),
-      highDate: dates[highestIdx],
-      lowDate: dates[lowestIdx],
-    });
 
     // === 计算技术指标 ===
     const hasMA = activeIndicators.includes('MA');
@@ -915,7 +910,7 @@ const StockChart = () => {
 
     // 监听 dataZoom 事件，同步 ref（用户拖拽时更新）
     chartInstance.current.off('dataZoom');
-    chartInstance.current.on('dataZoom', (params) => {
+    chartInstance.current.on('dataZoom', () => {
       const opt = chartInstance.current.getOption();
       if (opt.dataZoom && opt.dataZoom[0]) {
         dataZoomStartRef.current = opt.dataZoom[0].start;
@@ -1160,6 +1155,9 @@ const StockChart = () => {
     setStockCode('');
     setStockName('');
     setInputCode('');
+    if (newType !== 'stock') {
+      setStockList([]);
+    }
 
     setIsLoading(true);
     const assets = await fetchAssets(newType, dataSource);
@@ -1409,7 +1407,7 @@ const StockChart = () => {
         <div className="info-item">
           <span className="label">数据周期</span>
           <span className="value">
-            {showDates ? `${dateRange.start} ~ ${dateRange.end}` : `${allData.length}天`}
+            {showDates ? `${allData[0]?.day || ''} ~ ${allData[allData.length - 1]?.day || ''}` : `${allData.length}天`}
           </span>
         </div>
       </div>

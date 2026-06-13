@@ -6,6 +6,13 @@ import requests
 import os
 import json
 
+# 本地开发时优先从 .env 文件加载环境变量
+try:
+    from dotenv import load_dotenv
+    load_dotenv()
+except ImportError:
+    pass
+
 # 本地缓存目录
 CACHE_DIR = os.path.join(os.path.dirname(__file__), 'data')
 os.makedirs(CACHE_DIR, exist_ok=True)
@@ -13,9 +20,9 @@ os.makedirs(CACHE_DIR, exist_ok=True)
 app = Flask(__name__)
 CORS(app)
 
-# 聚宽账号认证
-JQ_USERNAME = os.environ.get('JQ_USERNAME', 'REDACTED_USERNAME')
-JQ_PASSWORD = os.environ.get('JQ_PASSWORD', 'REDACTED_PASSWORD')
+# 聚宽账号认证（通过环境变量配置，切勿硬编码）
+JQ_USERNAME = os.environ.get('JQ_USERNAME')
+JQ_PASSWORD = os.environ.get('JQ_PASSWORD')
 
 _authenticated = False
 
@@ -46,6 +53,9 @@ def ensure_auth():
     """确保已认证"""
     global _authenticated
     if not _authenticated:
+        if not JQ_USERNAME or not JQ_PASSWORD:
+            print("聚宽账号未配置，请设置 JQ_USERNAME 和 JQ_PASSWORD 环境变量")
+            return False
         try:
             jq.auth(JQ_USERNAME, JQ_PASSWORD)
             _authenticated = True
